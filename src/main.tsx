@@ -1,17 +1,18 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Canvas, Glyph, kindNames } from './app/Canvas'
-import { Inspector, NumberField, PacketInspector, TextField } from './app/Inspector'
+import { Inspector, NumberField, PacketInspector, RoutingInspector, TextField } from './app/Inspector'
 import { Subnet } from './app/Subnet'
 import { buildSVG, download, exportPNG, report } from './app/export'
+import { analyzeTopology } from './core/analysis'
 import { diagnose, importTopology, kinds, limits, readTopology, type Kind, type NetworkTopology } from './core/domain'
 import { labs, makeDevice, makeLink, type Laboratory } from './core/labs'
 import type { SimulationEvent, SimulationSnapshot, TestRequest } from './core/simulation'
-import { appendSummary, projects, saveProject, setting, storeSetting, type Preferences, type RunSummary, type StoredProject } from './storage/projects'
+import { appendSummary, projects, saveProject, setting, storeSetting, type Preferences, type ProjectRevision, type RunSummary, type StoredProject } from './storage/projects'
 import type { Command, Update } from './workers/protocol'
 import './styles.css'
 
-const tabs = ['Workspace', 'Topologias', 'Simulação', 'Packet Inspector', 'Calculadora CIDR', 'Laboratórios', 'Diagnósticos', 'Preferências'] as const
+const tabs = ['Workspace', 'Topologias', 'Simulação', 'Packet Inspector', 'Rotas', 'Calculadora CIDR', 'Laboratórios', 'Diagnósticos', 'Preferências'] as const
 type Tab = typeof tabs[number]
 const id = () => crypto.randomUUID()
 const fresh = (): NetworkTopology => ({ version: 1, id: id(), name: 'Nova topologia', devices: [], links: [] })
@@ -25,7 +26,15 @@ function App() {
   const [tab, setTab] = createSignal<Tab>('Workspace')
   const [topology, setTopology] = createSignal(sample)
   const [selected, setSelected] = createSignal<string[]>(['a'])
+  const [restore, setRestore] = createSignal<{ project: StoredProject; revision: ProjectRevision }>()
+  const [projectSearch, setProjectSearch] = createSignal('')
   const [saved, setSaved] = createSignal<StoredProject[]>([])
+  const visibleProjects = createMemo(() => {
+    const normalize = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
+    const query = normalize(projectSearch().trim())
+    return saved().filter(project => normalize(project.topology.name).includes(query))
+  })
+  const structure = createMemo(() => analyzeTopology(topology()))
   const [preferences, setPreferences] = createSignal(defaultPreferences)
   const [notice, setNotice] = createSignal('')
   const [storageStatus, setStorageStatus] = createSignal('Abrindo armazenamento…')
@@ -110,9 +119,10 @@ function App() {
     settled = settled.then(async () => {
       if (blocked.has(target.id)) return
       try {
-        const saved = await saveProject(target, revisions.get(target.id) ?? 0)
-        revisions.set(target.id, saved.revision)
-        setSaved(list => [...list.filter(p => p.id !== saved.id), saved])
+        const stored = saved().find(project => project.id === target.id)
+        const savedProject = await saveProject(target, revisions.get(target.id) ?? 0, stored?.archived)
+        revisions.set(target.id, savedProject.revision)
+        setSaved(list => [...list.filter(p => p.id !== savedProject.id), savedProject])
         setStorageStatus('Salvo neste navegador')
       } catch (error) {
         blocked.add(target.id)
@@ -207,6 +217,15 @@ function App() {
       t.links = t.links.filter(l => !keys.has(l.id) && !removed.has(l.a) && !removed.has(l.b))
     })
     setSelected([])
+  }
+
+  const selectedDevices = () => topology().devices.filter(d => selected().includes(d.id))
+  function alignSelection(axis: 'x' | 'y') {
+    const anchor = selectedDevices().find(d => d.id === selected().at(-1)) ?? selectedDevices().at(-1)
+    if (!anchor) return
+    change(t => {
+      for (const d of t.devices) if (selected().includes(d.id)) d[axis] = anchor[axis]
+    })
   }
 
   function duplicateSelection() {
@@ -322,8 +341,7 @@ function App() {
       activeLesson = lesson()
       activeMode = request().mode
       setStatus('Executando')
-      send({ id: current, type: 'speed', value: speed() })
-      send({ id: current, type: 'start', topology: topology(), request: request() })
+      send({ id: current, type: 'start', topology: topology(), request: request(), speed: speed() })
     } catch (error) { setStatus('Erro'); fail(error) }
   }
   function pause() {
@@ -365,22 +383,31 @@ function App() {
     })
   })
 
-  async function archive(project: StoredProject, value: boolean) {
+  function archive(project: StoredProject, value: boolean) {
     flush()
-    await settled
-    try {
-      if (blocked.has(project.id)) throw new Error('Revisão alterada em outra aba. Recarregue antes de arquivar.')
-      const entry = saved().find(p => p.id === project.id) ?? project
-      const stored = await saveProject(entry.topology, entry.revision, value)
-      revisions.set(stored.id, stored.revision)
-      setSaved(list => list.map(p => p.id === stored.id ? stored : p))
-      if (value && topology().id === stored.id) {
-        const next = saved().find(p => !p.archived)
-        if (next) openProject(next.topology)
-        else openProject(fresh(), undefined, true)
-        setTab('Topologias')
-      }
-    } catch (error) { fail(error) }
+    settled = settled.then(async () => {
+      try {
+        if (blocked.has(project.id)) throw new Error('Revisão alterada em outra aba. Recarregue antes de arquivar.')
+        const entry = saved().find(p => p.id === project.id) ?? project
+        const stored = await saveProject(entry.topology, entry.revision, value)
+        revisions.set(stored.id, stored.revision)
+        setSaved(list => list.map(p => p.id === stored.id ? stored : p))
+        if (value && topology().id === stored.id) {
+          const next = saved().find(p => !p.archived)
+          if (next) openProject(next.topology)
+          else openProject(fresh(), undefined, true)
+          setTab('Topologias')
+        }
+      } catch (error) { fail(error) }
+    })
+  }
+
+  function restoreRevision() {
+    const choice = restore()
+    if (!choice) return
+    setRestore(undefined)
+    openProject({ ...choice.revision.topology, id: id(),
+      name: choice.revision.topology.name.slice(0, 80) + ' · rev. ' + choice.revision.revision }, undefined, true)
   }
 
   const loadLesson = (lab: Laboratory, projectID: string = id()) =>
@@ -392,10 +419,13 @@ function App() {
         <option value="ping">Ping ICMP</option><option value="trace">Traceroute ICMP</option>
       </select></label>
       <label>Origem<select value={request().source} onChange={e => setRequest(r => ({ ...r, source: e.currentTarget.value }))}>
-        <option value="">Selecionar</option><For each={topology().devices.filter(d => d.kind !== 'switch')}>{d => <option value={d.id}>{d.name}</option>}</For>
+        <option value="" selected={!request().source}>Selecionar</option>
+        <For each={topology().devices.filter(d => d.kind !== 'switch')}>{d =>
+          <option value={d.id} selected={d.id === request().source}>{d.name}</option>
+        }</For>
       </select></label>
       <TextField label="IPv4 de destino" value={request().destination} placeholder="192.0.2.20" edit={destination => setRequest(r => ({ ...r, destination }))} />
-      <button class="primary run-button" disabled={active() || !request().source || !request().destination} onClick={start}>▷ Executar teste</button>
+      <button class="primary run-button" disabled={active() || !topology().devices.some(d => d.id === request().source && d.kind !== 'switch') || !request().destination} onClick={start}>▷ Executar teste</button>
     </div>
     <details class="run-options"><summary>Parâmetros do teste</summary><div class="controls">
       <NumberField label={request().mode === 'ping' ? 'Solicitações' : 'Máximo de saltos'} value={request().count} min={1} max={request().mode === 'ping' ? 20 : 30} edit={count => setRequest(r => ({ ...r, count }))} />
@@ -409,8 +439,8 @@ function App() {
       <button disabled={status() !== 'Pausada'} onClick={() => send({ id: run(), type: 'step' })}>Avançar evento</button>
       <button disabled={!active() || status() === 'Cancelando'} onClick={cancel}>Cancelar</button>
       <button disabled={status() === 'Pronto'} onClick={resetSimulation}>Reiniciar</button>
-      <label>Velocidade<select value={speed()} onChange={e => { const value = +e.currentTarget.value; setSpeed(value); send({ id: run() || 1, type: 'speed', value }) }}>
-        <For each={[1, 2, 4, 8]}>{value => <option value={value}>{value}×</option>}</For>
+      <label>Velocidade<select value={speed()} onChange={e => { const value = +e.currentTarget.value; setSpeed(value); if (active()) send({ id: run(), type: 'speed', value }) }}>
+        <For each={[1, 2, 4, 8]}>{value => <option value={value} selected={value === speed()}>{value}×</option>}</For>
       </select></label>
       <output class="mono">{(clock() / 1000).toFixed(3)} ms virtual · {processed()} eventos</output>
     </div>
@@ -423,9 +453,9 @@ function App() {
 
   return <div class="shell" data-theme={preferences().theme}>
     <a class="skip" href="#main">Pular para conteúdo</a>
-    <header class="masthead"><div class="brand"><span class="brand-mark"><Glyph name="atlas" size={24} /></span><div><strong>Network Lab</strong><small>SIGNAL ATLAS</small></div></div>
+    <header class="masthead"><div class="brand"><span class="brand-mark"><Glyph name="atlas" size={24} /></span><div><strong>Network Lab</strong><small>NETWORK ENGINEERING STUDIO</small></div></div>
       <nav aria-label="Navegação principal"><For each={tabs}>{item => <button aria-current={tab() === item ? 'page' : undefined} onClick={() => setTab(item)}>{item}</button>}</For></nav>
-      <span class="version">v0.1.0</span>
+      <span class="version">v0.2.0</span>
     </header>
     <main id="main" inert={!ready()}>
       <Show when={notice()}><div class="notice" role="status">{notice()} <button onClick={() => setNotice('')} aria-label="Dispensar mensagem">×</button></div></Show>
@@ -449,6 +479,10 @@ function App() {
             <div class="palette-tools"><div class="panel-label">EDIÇÃO</div>
               <button aria-expanded={connectOpen()} onClick={() => setConnectOpen(!connectOpen())}>↔ Conectar portas</button>
               <button disabled={!selected().length} onClick={duplicateSelection}>Duplicar seleção</button>
+              <div class="field-pair">
+                <button disabled={selectedDevices().length < 2} onClick={() => alignSelection('y')}>Alinhar linha</button>
+                <button disabled={selectedDevices().length < 2} onClick={() => alignSelection('x')}>Alinhar coluna</button>
+              </div>
               <button disabled={!selected().length} onClick={remove}>Excluir seleção</button>
               <div class="field-pair"><button disabled={!past().length} onClick={() => undo()}>↶ Desfazer</button><button disabled={!future().length} onClick={() => undo(true)}>↷ Refazer</button></div>
             </div>
@@ -463,7 +497,9 @@ function App() {
             </div></Show>
             <Canvas topology={topology()} selected={selected()} select={select} snap={preferences().snap}
               motion={preferences().motion && !reduced()} flights={runTopology() === topology() ? flights() : []}
-              move={(id, x, y) => change(t => { const d = t.devices.find(d => d.id === id); if (d) { d.x = x; d.y = y } })} />
+              move={(ids, dx, dy) => change(t => {
+                for (const d of t.devices) if (ids.includes(d.id)) { d.x += dx; d.y += dy }
+              })} />
           </div>
           <Inspector topology={topology()} selected={selected()} select={select} change={change} snapshot={runTopology() === topology() ? snapshot() : undefined} />
         </div>
@@ -478,8 +514,19 @@ function App() {
         </select></label>
         <PacketInspector events={selectedRun()?.events ?? events()} topology={selectedRun()?.topology ?? inspectorTopology()} run={selectedRun()?.id ?? run()} />
       </div></Show>
+      <Show when={tab() === 'Rotas'}><RoutingInspector topology={inspectorTopology()} run={runTopology() ? run() : undefined} /></Show>
       <Show when={tab() === 'Calculadora CIDR'}><Subnet /></Show>
       <Show when={tab() === 'Diagnósticos'}><section class="tool-page"><h1>Diagnósticos</h1>
+        <h2>Estrutura física simulada</h2>
+        <dl class="network-counts">
+          <div><dt>Enlaces ativos</dt><dd>{structure().activeLinks}</dd></div>
+          <div><dt>Enlaces inativos</dt><dd>{structure().inactiveLinks}</dd></div>
+          <div><dt>Componentes</dt><dd>{structure().components.length}</dd></div>
+          <div><dt>Dispositivos isolados</dt><dd>{structure().components.filter(group => group.length === 1).length}</dd></div>
+        </dl>
+        <details><summary>Dispositivos por componente</summary><ol>
+          <For each={structure().components}>{group => <li>{group.map(id => topology().devices.find(device => device.id === id)!.name).join(', ')}</li>}</For>
+        </ol></details>
         <h2>Configuração da topologia</h2><ul class="issues"><For each={staticIssues()} fallback={<li>Nenhum problema estático encontrado.</li>}>{d =>
           <li><strong>{d.severity === 'error' ? 'Erro' : 'Aviso'} · {d.message}</strong><p>{d.subject} · {d.fix}</p></li>
         }</For></ul>
@@ -494,11 +541,23 @@ function App() {
       <Show when={tab() === 'Topologias'}><section class="tool-page"><h1>Topologias</h1>
         <div class="toolbar"><button class="primary" onClick={() => openProject(fresh(), undefined, true)}>+ Nova topologia</button><button onClick={() => importInput.click()}>Importar JSON</button></div>
         <TextField label="Nome da topologia atual" value={topology().name} edit={name => change(t => t.name = name)} />
-        <ul class="project-list"><For each={saved()} fallback={<li>Nenhuma topologia salva.</li>}>{p => <li>
+        <label>Buscar topologias<input type="search" value={projectSearch()} onInput={e => setProjectSearch(e.currentTarget.value)} /></label>
+        <Show when={restore()}>{choice => <div class="notice">
+          <p>Recuperar a revisão {choice().revision.revision} de {choice().project.topology.name} como projeto separado?</p>
+          <div class="toolbar"><button class="primary" onClick={restoreRevision}>Confirmar recuperação</button>
+            <button onClick={() => setRestore(undefined)}>Cancelar recuperação</button></div>
+        </div>}</Show>
+        <ul class="project-list"><For each={visibleProjects()} fallback={<li>{saved().length ? 'Nenhuma topologia corresponde à busca.' : 'Nenhuma topologia salva.'}</li>}>{p => <li>
           <div><strong>{p.topology.name}</strong><p>{p.archived ? 'Arquivada' : p.topology.devices.length + ' nós · revisão ' + p.revision}</p></div>
           <button disabled={p.archived} onClick={() => openProject(p.id === topology().id ? topology() : p.topology)}>Abrir</button>
           <button onClick={() => openProject({ ...(p.id === topology().id ? topology() : p.topology), id: id(), name: p.topology.name.slice(0, 90) + ' cópia' }, undefined, true)}>Duplicar projeto</button>
           <button onClick={() => void archive(p, !p.archived)}>{p.archived ? 'Restaurar' : 'Arquivar'}</button>
+          <Show when={p.previous?.length}><details>
+            <summary>Revisões</summary>
+            <For each={p.previous}>{revision => <button onClick={() => setRestore({ project: p, revision })}>
+              Recuperar revisão {revision.revision}
+            </button>}</For>
+          </details></Show>
         </li>}</For></ul>
         <Show when={!saved().some(p => p.id === topology().id) || blocked.has(topology().id)}>
           <button onClick={() => openProject({ ...topology(), id: id(), name: topology().name.slice(0, 90) + ' cópia' }, undefined, true)}>Duplicar topologia atual</button>
@@ -523,7 +582,7 @@ function App() {
           } catch (error) { fail(error) }
         }} />
     </main>
-    <footer><span>Signal Atlas</span><span>Laboratório virtual de redes</span></footer>
+    <footer><span>Network Lab</span><span>Laboratório virtual de redes</span></footer>
   </div>
 }
 

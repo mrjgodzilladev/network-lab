@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { Device, Kind, NetworkTopology } from '../core/domain'
 import type { SimulationEvent } from '../core/simulation'
 
@@ -17,18 +17,22 @@ export function Glyph(props: { name: string; size?: number }) {
 
 interface Props {
   topology: NetworkTopology; selected: string[]; select: (id: string, append?: boolean) => void
-  move: (id: string, x: number, y: number) => void; snap: boolean; motion: boolean; flights: SimulationEvent[]
+  move: (ids: string[], dx: number, dy: number) => void; snap: boolean; motion: boolean; flights: SimulationEvent[]
 }
 export function Canvas(props: Props) {
   const [zoom, setZoom] = createSignal(1)
   const [pan, setPan] = createSignal({ x: 0, y: 0 })
-  const [drag, setDrag] = createSignal<{ id: string; x: number; y: number; startX: number; startY: number }>()
+  const [drag, setDrag] = createSignal<{ ids: Set<string>; dx: number; dy: number; x: number; y: number; startX: number; startY: number }>()
   const [panning, setPanning] = createSignal<{ x: number; y: number }>()
   const [panTool, setPanTool] = createSignal(false)
   let svg!: SVGSVGElement
   const point = (event: PointerEvent) => new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM()!.inverse())
-  const display = (d: Device) => drag()?.id === d.id ? drag()! : d
-  const get = (port: string) => props.topology.devices.find(d => d.ports.some(p => p.id === port))
+  const display = (d: Device) => {
+    const item = drag()
+    return item?.ids.has(d.id) ? { x: d.x + item.dx, y: d.y + item.dy } : d
+  }
+  const owners = createMemo(() => new Map(props.topology.devices.flatMap(d => d.ports.map(p => [p.id, d] as const))))
+  const get = (port: string) => owners().get(port)
   const scale = (amount: number) => setZoom(z => Math.min(3, Math.max(.2, z * amount)))
   const fit = () => {
     const devices = props.topology.devices
@@ -53,13 +57,14 @@ export function Canvas(props: Props) {
         const p = point(e), item = drag(), offset = panning()
         if (item) {
           const step = props.snap ? 15 : 1
-          setDrag({ ...item, x: Math.round(((p.x - pan().x) / zoom() - item.startX) / step) * step,
-            y: Math.round(((p.y - pan().y) / zoom() - item.startY) / step) * step })
+          const x = Math.round(((p.x - pan().x) / zoom() - item.startX) / step) * step
+          const y = Math.round(((p.y - pan().y) / zoom() - item.startY) / step) * step
+          setDrag({ ...item, dx: x - item.x, dy: y - item.y })
         } else if (offset) setPan({ x: p.x - offset.x, y: p.y - offset.y })
       }}
       onPointerUp={() => {
         const item = drag()
-        if (item) props.move(item.id, item.x, item.y)
+        if (item && (item.dx || item.dy)) props.move([...item.ids], item.dx, item.dy)
         setDrag(undefined)
         setPanning(undefined)
       }}
@@ -105,14 +110,15 @@ export function Canvas(props: Props) {
             onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.select(device.id, e.shiftKey) }
               const delta = ({ ArrowLeft: [-15, 0], ArrowRight: [15, 0], ArrowUp: [0, -15], ArrowDown: [0, 15] } as Record<string, number[]>)[e.key]
-              if (delta) { e.preventDefault(); props.move(device.id, device.x + delta[0], device.y + delta[1]) }
+              if (delta) { e.preventDefault(); props.move(props.selected.includes(device.id) ? props.selected : [device.id], delta[0], delta[1]) }
             }}
             onPointerDown={e => {
               if (e.button !== 0 || panTool()) return
               e.stopPropagation()
-              props.select(device.id, e.shiftKey)
+              if (e.shiftKey || !props.selected.includes(device.id)) props.select(device.id, e.shiftKey)
+              if (!props.selected.includes(device.id)) return
               const p = point(e)
-              setDrag({ id: device.id, x: device.x, y: device.y,
+              setDrag({ ids: new Set(props.selected), x: device.x, y: device.y, dx: 0, dy: 0,
                 startX: (p.x - pan().x) / zoom() - device.x, startY: (p.y - pan().y) / zoom() - device.y })
               svg.setPointerCapture(e.pointerId)
             }}>

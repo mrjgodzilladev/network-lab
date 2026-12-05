@@ -9,4 +9,5 @@ Abra uma atividade na aba **Laboratórios**. Cada exercício cria uma topologia 
 | Entre sub-redes | Faça ping através do roteador. | Resposta e encaminhamento IPv4 em trânsito. |
 | Rotas estáticas | Faça ping através dos dois roteadores e compare com traceroute. | Resposta do destino e encaminhamento nos dois roteadores. |
 | Rota interrompida | Corrija o gateway da Estação A e a rota de ida do Roteador A. | Resolução do gateway, decisão de rota e resposta ICMP. |
+| Estúdio · duas LANs | Compare entrega local, roteamento e falha de uplink em uma cópia. | Resposta ICMP após encaminhamento de ida e retorno pelo roteador. |
 | Enlace sob pressão | Rode a rajada sugerida com a seed padrão. | Descarte pela fila e descarte pela perda probabilística do enlace. |

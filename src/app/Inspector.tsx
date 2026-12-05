@@ -1,6 +1,8 @@
-import { For, Show, createEffect, createSignal, on } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js'
 import { limits, type Device, type Link, type NetworkTopology, type RouteEntry } from '../core/domain'
 import type { SimulationEvent, SimulationSnapshot } from '../core/simulation'
+import { formatIP, unicast } from '../core/ip'
+import { routesFor, selectRoute } from '../core/routing'
 import { kindNames } from './Canvas'
 
 export function TextField(props: { label: string; value: string; edit: (value: string) => void; placeholder?: string; max?: number }) {
@@ -157,5 +159,42 @@ export function PacketInspector(props: { events: SimulationEvent[]; topology: Ne
       </dl>
       <Show when={e().packet}><button onClick={() => choose(setPacket, String(e().packet))}>Filtrar pacote {e().packet}</button></Show>
     </div>}</Show>
+  </section>
+}
+
+export function RoutingInspector(props: { topology: NetworkTopology; run?: number }) {
+  const [deviceId, setDeviceId] = createSignal('')
+  const [destination, setDestination] = createSignal('')
+  const devices = () => props.topology.devices.filter(device => device.kind !== 'switch')
+  const device = () => devices().find(device => device.id === deviceId()) ?? devices()[0]
+  const routes = createMemo(() => { const current = device(); return current ? routesFor(current) : [] })
+  const valid = () => {
+    try { return unicast(destination()) } catch { return false }
+  }
+  const selected = () => valid() ? selectRoute(routes(), destination()) : undefined
+  return <section class="tool-page">
+    <h1>Rotas</h1>
+    <p>{props.topology.name} · {props.run ? 'configuração da execução #' + props.run : 'configuração do editor'}</p>
+    <div class="controls">
+      <label>Dispositivo<select value={device()?.id ?? ''} onChange={e => setDeviceId(e.currentTarget.value)}>
+        <For each={devices()}>{item => <option value={item.id} selected={item.id === device()?.id}>{item.name}</option>}</For>
+      </select></label>
+      <label>Consultar IPv4 de destino<input value={destination()} onInput={e => setDestination(e.currentTarget.value)} maxLength={15} /></label>
+    </div>
+    <Show when={destination()}>
+      <p role="status">{!valid() ? 'Informe um IPv4 unicast válido.' : !selected() ? 'Sem rota para este destino.' :
+        !selected()!.port.enabled ? 'Interface de saída indisponível.' : 'Rota selecionada pelo prefixo mais específico entre interfaces habilitadas.'}</p>
+    </Show>
+    <Show when={routes().length} fallback={<p>Nenhuma rota candidata.</p>}>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Rede de destino</th><th>Próximo salto</th><th>Interface</th><th>Origem</th><th>Métrica</th><th>Estado</th></tr></thead>
+        <tbody><For each={routes()}>{route => <tr>
+          <td class="mono">{formatIP(route.network.network)}/{route.network.prefix}</td><td>{route.via ?? 'Direto'}</td>
+          <td>{route.port.name}</td><td>{route.direct ? 'Conectada' : device()?.kind === 'router' ? 'Estática' : 'Gateway padrão'}</td>
+          <td>{route.metric}</td><td>{!route.port.enabled ? 'Porta desativada' : selected() === route ? 'Selecionada' : 'Disponível'}</td>
+        </tr>}</For></tbody>
+      </table></div>
+      <p class="muted">Em empate valem origem conectada, menor métrica, ID da interface e ordem de declaração.</p>
+    </Show>
   </section>
 }

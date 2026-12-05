@@ -1,8 +1,10 @@
 import type { NetworkTopology } from '../core/domain'
 import type { SimulationEvent, SimulationSnapshot, TestRequest } from '../core/simulation'
 
+export const playbackSpeeds = [1, 2, 4, 8]
+
 export type Command =
-  | { id: number; type: 'start'; topology: NetworkTopology; request: TestRequest }
+  | { id: number; type: 'start'; topology: NetworkTopology; request: TestRequest; speed: number }
   | { id: number; type: 'step' | 'pause' | 'resume' | 'cancel' | 'reset' }
   | { id: number; type: 'speed'; value: number }
 

@@ -40,3 +40,26 @@ O cenário de 100 dispositivos no Chromium mede a navegação até a confirmaç�
 ## Escopo verificado
 
 Os testes são voltados ao subconjunto descrito em [Protocolos e limites](protocolos.md). O cap de CPU do worker depende da máquina. As métricas locais variam conforme hardware, carga e navegador. [Cenários de escala](../tests/scenarios.ts) e [testes Playwright](../tests/e2e/workspace.spec.ts).
+
+## Comparação local V1 / V2
+
+Ambiente de reprodução em 5 de dezembro de 2026. CachyOS, Node 26.13.1, npm 12.2.3 e Chromium 158.0.8127.107. A referência V1 é `be1f5fa981c7bff31b7fa630d824bb04c1db8c89`.
+
+| Verificação | V1 reproduzida | V2 local |
+| --- | ---: | ---: |
+| Vitest | 27 passaram | 31 passaram |
+| Playwright em Chromium | 10 passaram | 12 passaram, sandbox Chromium habilitado explicitamente |
+| HTML, CSS e JS inicial, gzip zlib | 30.904 B | 34.189 B |
+| Worker, gzip zlib | 7.047 B | 7.127 B |
+| Núcleo conectado, 100/200, 20 pings | 953 eventos, mediana 4,54 ms | 953 eventos, mediana 3,93 ms |
+| Núcleo com falha, 100/200, 20 pings | Sem medição histórica desse caso | 2.990 eventos, mediana 6,47 ms |
+
+Na medição final do núcleo, os intervalos de 15 repetições foram 2,86–6,59 ms com a árvore conectada e 4,90–10,16 ms com falha. Esses tempos incluem validação, montagem, processamento e snapshot. O intervalo inclui efeitos de aquecimento e carga do processo. O tempo virtual de 21.500 ms em ambos os cenários vem do modelo de eventos. [Metodologia e estrutura dos cenários](NL-01.md).
+
+No Chromium, a amostra final V2 registrou 308 ms até a página pronta, 117 ms para importar até o mapa atualizar, 129 ms para movimento por teclado até atualização do SVG e 167 ms para três pings completos em 8×. Com movimento reduzido, a repetição na mesma página levou 110 ms. Em três passagens recentes da V2, os tempos do primeiro teste em 8× variaram entre 152 e 188 ms. Importação variou de 115 a 131 ms. A medição inclui Playwright, UI e mensagens entre threads. Como a versão com movimento reduzido foi rodada em segundo lugar, a diferença inclui o Worker aquecido e não é uma estimativa isolada de animação.
+
+O heap da página ficou em 15.458.537 bytes na última amostra. A API Long Tasks não registrou tarefas longas no intervalo observado após o carregamento. Essa amostra não cobre todo o ciclo de inicialização. A memória do Worker não foi isolada pelo harness atual. Uma topologia de 200 dispositivos excede o contrato da V1 e não foi medida.
+
+Os dois tamanhos gzip ficam abaixo dos limites experimentais de 55.000 B e 20.000 B. TypeScript e o build de produção passaram. Não houve execução de GitHub Actions nem nova consulta ao registro npm nesta validação.
+
+O ZIP fonte passou na verificação de integridade e SHA-256. A cópia extraída passou em TypeScript, Vitest e build com as dependências já instaladas no workspace. A instalação offline do ZIP não pôde ser confirmada porque o cache local não continha `yallist@3.1.1`.

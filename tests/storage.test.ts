@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
+import { limits } from '../src/core/domain'
 import { labs } from '../src/core/labs'
 import { appendSummary, openDatabase, projects, saveProject, setting, storeSetting } from '../src/storage/projects'
 
@@ -23,6 +24,21 @@ describe('IndexedDB', () => {
     expect(await projects()).toEqual([archived])
     const [first, second] = await Promise.allSettled([saveProject(initial.topology, 2), saveProject(initial.topology, 2)])
     expect([first.status, second.status].sort()).toEqual(['fulfilled', 'rejected'])
+  })
+  it('mantém revisões limitadas e permite recuperar uma cópia sem alterar a original', async () => {
+    const base = { ...labs[1].topology, id: 'revisoes' }
+    let previous = await saveProject(base, 0)
+    for (let index = 0; index < limits.revisions + 2; index++) {
+      previous = await saveProject({ ...base, name: 'Alteração ' + index }, previous.revision)
+    }
+    const record = (await projects()).find(project => project.id === base.id)!
+    expect(record.previous).toHaveLength(limits.revisions)
+    expect(record.previous!.map(item => item.revision)).toEqual(
+      Array.from({ length: limits.revisions }, (_, index) => record.revision - index - 1),
+    )
+    const restored = await saveProject({ ...record.previous!.at(-1)!.topology, id: 'recuperada' }, 0)
+    expect(restored.topology.name).toBe('Alteração 1')
+    expect((await projects()).find(project => project.id === base.id)).toEqual(record)
   })
   it('guarda preferências e limita o histórico', async () => {
     await storeSetting('preferences', { theme: 'dark' })
