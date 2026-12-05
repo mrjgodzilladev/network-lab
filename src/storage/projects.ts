@@ -1,6 +1,9 @@
-import { readTopology, type NetworkTopology } from '../core/domain'
+import { limits, readTopology, type NetworkTopology } from '../core/domain'
 
-export interface StoredProject { id: string; topology: NetworkTopology; revision: number; archived: boolean }
+export interface ProjectRevision { revision: number; topology: NetworkTopology }
+export interface StoredProject {
+  id: string; topology: NetworkTopology; revision: number; archived: boolean; previous?: ProjectRevision[]
+}
 export interface Preferences { theme: 'light' | 'dark'; motion: boolean; snap: boolean; current?: string }
 export interface RunSummary { project: string; mode: string; sent: number; received: number; time: number }
 let opening: Promise<IDBDatabase> | undefined
@@ -28,7 +31,8 @@ export async function projects() {
     const request = db.transaction('projects').objectStore('projects').getAll()
     request.onsuccess = () => {
       try {
-        resolve((request.result as StoredProject[]).map(p => ({ ...p, archived: !!p.archived, topology: readTopology(p.topology) })))
+        resolve((request.result as StoredProject[]).map(p => ({ ...p, archived: !!p.archived, topology: readTopology(p.topology),
+          ...(p.previous && { previous: p.previous.slice(0, limits.revisions).map(r => ({ revision: r.revision, topology: readTopology(r.topology) })) }) })))
       } catch (error) { reject(error) }
     }
     request.onerror = () => reject(request.error)
@@ -37,19 +41,34 @@ export async function projects() {
 
 export async function saveProject(topology: NetworkTopology, revision: number, archived = false) {
   const clean = readTopology(topology)
+  if (new TextEncoder().encode(JSON.stringify(clean, null, 2)).length > limits.bytes) throw new Error('A topologia excede o limite de exportação de 1 MiB.')
   const db = await openDatabase()
   return new Promise<StoredProject>((resolve, reject) => {
     const transaction = db.transaction('projects', 'readwrite')
     const store = transaction.objectStore('projects')
     const read = store.get(clean.id)
-    const result = { id: clean.id, topology: clean, revision: revision + 1, archived }
-    let conflict = false
+    const result: StoredProject = { id: clean.id, topology: clean, revision: revision + 1, archived }
+    let failure: string | undefined
+    const abort = (message: string) => { failure = message; transaction.abort() }
     read.onsuccess = () => {
-      if ((read.result?.revision ?? 0) !== revision) { conflict = true; transaction.abort() }
-      else store.put(result)
+      const previous = read.result as StoredProject | undefined
+      if ((previous?.revision ?? 0) !== revision) {
+        abort('Revisão alterada em outra aba. Duplique este projeto para preservar a edição.')
+        return
+      }
+      if (previous) {
+        result.previous = [{ revision: previous.revision, topology: previous.topology }, ...(previous.previous ?? [])].slice(0, limits.revisions)
+        store.put(result)
+        return
+      }
+      const count = store.count()
+      count.onsuccess = () => {
+        if (count.result >= limits.projects) abort('Limite de projetos atingido. Exporte a topologia para preservar a edição.')
+        else store.put(result)
+      }
     }
     transaction.oncomplete = () => resolve(result)
-    transaction.onabort = () => reject(conflict ? new Error('Revisão alterada em outra aba. Duplique este projeto para preservar a edição.') : transaction.error)
+    transaction.onabort = () => reject(failure ? new Error(failure) : transaction.error)
   })
 }
 

@@ -16,7 +16,7 @@ export interface Link {
 export interface NetworkTopology { version: 1; id: string; name: string; devices: Device[]; links: Link[]; laboratory?: string }
 export interface Diagnostic { severity: 'error' | 'warning'; subject: string; message: string; fix: string }
 
-export const limits = { devices: 100, links: 200, ports: 16, routes: 128, table: 256, events: 10000, logs: 5000, bytes: 1048576 }
+export const limits = { devices: 100, links: 200, ports: 16, routes: 128, table: 256, events: 10000, logs: 5000, bytes: 1048576, projects: 64, revisions: 5 }
 
 function record(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||

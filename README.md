@@ -1,8 +1,8 @@
-# Network Lab · Signal Atlas
+# Network Lab · Network Engineering Studio
 
 Simulador educacional de redes IPv4 que roda no navegador. Monte uma topologia, configure os endereços e acompanhe o que cada dispositivo decide ao receber um quadro. Os tempos e perdas são calculados pelo motor virtual e representam os parâmetros escolhidos para o laboratório.
 
-![Workspace Signal Atlas com três dispositivos fictícios no Chromium](docs/screenshots/workspace-1440x900.png)
+![Workspace Network Engineering Studio com três dispositivos fictícios no Chromium](docs/screenshots/workspace-1440x900.png)
 
 ## CachyOS
 
@@ -21,10 +21,10 @@ O lockfile fixa SolidJS 1.9.20, Vite 8.4.1, TypeScript 5.9.3, Vitest 5.1.2 e Pla
 ## Uso
 
 - Comece pela rede local de exemplo ou crie uma [topologia do zero](docs/topologias.md).
-- Use os [seis laboratórios](docs/laboratorios.md) para estudar ARP, comutação, roteamento e congestionamento.
-- Abra o Packet Inspector para examinar eventos por protocolo, dispositivo, execução, ID de pacote e estado.
+- Use os [sete laboratórios](docs/laboratorios.md) para estudar ARP, comutação, roteamento e congestionamento.
+- Abra o Packet Inspector para examinar eventos por protocolo, dispositivo, execução, ID de pacote e estado. Na aba Rotas, consulte os candidatos e a decisão do motor para um IPv4.
 - Exporte a configuração como JSON, SVG, PNG ou relatório Markdown. Importações criam projetos independentes.
-- O IndexedDB guarda os projetos, as preferências e o progresso neste navegador. Limpar os dados do site pode apagar esses dados. Guarde uma cópia JSON dos projetos importantes.
+- O IndexedDB guarda os projetos, as preferências e o progresso neste navegador. Limpar os dados do site pode apagar esses dados. Guarde uma cópia JSON dos projetos importantes. A aba Topologias permite recuperar até cinco revisões anteriores como projetos separados.
 
 ## Validação
 
@@ -47,3 +47,18 @@ Capturas reais em [1920×1080](docs/screenshots/workspace-1920x1080.png), [1440�
 - [Modelo de ameaças](docs/ameacas.md)
 - [Relatório de validação](docs/validacao.md)
 - [Contribuição](CONTRIBUTING.md) e [licença MIT](LICENSE)
+
+## Hospedagem estática e pacote
+
+Sirva o conteúdo gerado em `dist/` por HTTP(S), na raiz ou em um subdiretório, com HTML, JavaScript e CSS da mesma origem. Preserve `assets/` junto de `index.html` e sirva o Worker como JavaScript. A aplicação usa URLs relativas e não precisa de backend nem de redirecionamento de rotas. O IndexedDB pertence à origem do servidor, portanto use a exportação e a importação JSON para mover projetos entre origens.
+
+```sh
+python3 scripts/package.py
+sha256sum -c network-lab-v0.2.0.zip.sha256
+python3 -m zipfile -t network-lab-v0.2.0.zip
+```
+
+- [Cenário integrado no Chromium](docs/screenshots/duas-lans.png)
+- [Catálogo de dispositivos](docs/dispositivos.md)
+- [NL-01](docs/NL-01.md) e [NL-02](docs/NL-02.md)
+- [Checkpoint](docs/IMPLEMENTATION-STATUS.md) e [backlog V3](docs/BACKLOG-V3.md)

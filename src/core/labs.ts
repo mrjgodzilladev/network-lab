@@ -78,4 +78,45 @@ function build(index: number): Laboratory {
         : state.arp.some(e => e.device === 'a' && e.ip === '192.0.2.1') && events.some(e => e.device === 'r' && e.reason.includes('198.51.100.2')))),
   }
 }
-export const labs = Array.from({ length: 6 }, (_, i) => build(i + 1))
+
+
+export function twoLanScenario(): NetworkTopology {
+  const left = makeDevice('left', 'switch', 270, 220)
+  const right = makeDevice('right', 'switch', 630, 220)
+  const router = makeDevice('router', 'router', 450, 130, ['192.168.10.1', '192.168.20.1'])
+  const a = makeDevice('a', 'client', 120, 120, ['192.168.10.10'])
+  const b = makeDevice('b', 'client', 120, 310, ['192.168.10.11'])
+  const c = makeDevice('c', 'server', 780, 120, ['192.168.20.20'])
+  const d = makeDevice('d', 'client', 780, 310, ['192.168.20.21'])
+  Object.assign(left, { name: 'Switch LAN 10' })
+  Object.assign(right, { name: 'Switch LAN 20' })
+  Object.assign(router, { name: 'Roteador das LANs' })
+  Object.assign(a, { name: 'Estação A', gateway: '192.168.10.1' })
+  Object.assign(b, { name: 'Estação B', gateway: '192.168.10.1' })
+  Object.assign(c, { name: 'Servidor C', gateway: '192.168.20.1' })
+  Object.assign(d, { name: 'Estação D', gateway: '192.168.20.1' })
+  return {
+    version: 1, id: 'duas-lans', name: 'Estúdio · duas LANs',
+    devices: [a, b, c, d, left, right, router],
+    links: [
+      makeLink('lan10a', 'ap0', 'leftp0'), makeLink('lan10b', 'bp0', 'leftp1'),
+      makeLink('uplink10', 'leftp2', 'routerp0'), makeLink('uplink20', 'routerp1', 'rightp2'),
+      makeLink('lan20c', 'rightp0', 'cp0'), makeLink('lan20d', 'rightp1', 'dp0'),
+    ],
+  }
+}
+
+const twoLanLab: Laboratory = {
+  id: 'lab-duas-lans', title: 'Estúdio · duas LANs',
+  objective: 'Distinguir entrega local, encaminhamento IPv4 e caminho de retorno.',
+  task: 'Teste primeiro Estação A → Estação B. Em seguida teste Estação A → Servidor C. Duplique o projeto e desative o uplink da LAN 20 para investigar a falha.',
+  expected: 'As duas comunicações funcionam antes da falha. Ao interromper o uplink da LAN 20, o teste local segue funcionando e o teste roteado perde as respostas Echo Reply.',
+  hint: 'Compare a resolução ARP diretamente para Estação B com a resolução do gateway para Servidor C. Examine os eventos de ida e de retorno no roteador.',
+  topology: twoLanScenario(),
+  request: { ...build(1).request, destination: '192.168.20.20' },
+  verify: (state, events) => state.status === 'finished' && success(state) &&
+    ['192.168.10.10', '192.168.20.20'].every(source => events.some(event =>
+      event.protocol === 'IPv4' && event.action === 'encaminhamento' && event.device === 'router' && event.source === source)),
+}
+
+export const labs = [...Array.from({ length: 6 }, (_, i) => build(i + 1)), twoLanLab]
